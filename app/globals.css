@@ -148,3 +148,6 @@ footer { max-width: 1224px; margin: 0 auto; border-top: 1px solid rgba(16,35,28,
   .result-heading { align-items: flex-end; }
   footer { margin: 0 18px; }
 }
+
+.results-panel > :not(.result-heading) { transition: opacity .15s; }
+.results-panel.stale > :not(.result-heading) { opacity: .45; }

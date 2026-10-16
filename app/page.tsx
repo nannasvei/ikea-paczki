@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { analyze, EXACT_LIMIT, parseAmounts, parseMoney, sum, type Group, type Strategy } from "./optimizer";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { EXACT_LIMIT, parseAmounts, parseMoney, sum, type Group, type Strategy } from "./optimizer";
+import { useAnalysis } from "./useAnalysis";
 
 const SAMPLE = `35,99 zł
 35,00 zł
@@ -15,6 +16,9 @@ const SAMPLE = `35,99 zł
 29,99 zł
 24,99 zł
 12,99 zł`;
+
+/** Po tylu ms od ostatniego naciśnięcia klawisza wynik przelicza się sam. */
+const TYPING_DELAY = 350;
 
 const money = new Intl.NumberFormat("pl-PL", { style: "currency", currency: "PLN" });
 const formatMoney = (cents: number) => money.format(cents / 100);
@@ -57,24 +61,47 @@ export default function Home() {
   const [limitText, setLimitText] = useState("150,00");
   const [activeTab, setActiveTab] = useState<"groups" | "extra">("groups");
   const [strategy, setStrategy] = useState<Strategy>("optimal");
-  const [calculated, setCalculated] = useState(true);
+  // Wpisywany tekst trafia do obliczeń z opóźnieniem, przycisk i skróty — od razu.
+  const [committed, setCommitted] = useState({ raw, limitText });
+  const resultsRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setCommitted({ raw, limitText }), TYPING_DELAY);
+    return () => clearTimeout(timer);
+  }, [raw, limitText]);
 
   const parsed = useMemo(() => parseAmounts(raw), [raw]);
   const values = useMemo(() => parsed.items.map(item => item.value), [parsed]);
   const limit = parseMoney(limitText);
   const total = sum(values);
   const theoretical = limit ? Math.floor(total / limit) : 0;
-  const analysis = useMemo(
-    () => calculated && limit && values.length ? analyze(values, limit, strategy) : null,
-    [calculated, values, limit, strategy]
-  );
-  const groups = analysis?.groups ?? [];
-  const completeGroups = useMemo(() => limit ? groups.filter(group => sum(group) >= limit) : [], [groups, limit]);
+
+  const request = useMemo(() => {
+    const committedValues = parseAmounts(committed.raw).items.map(item => item.value);
+    const committedLimit = parseMoney(committed.limitText);
+    return committedValues.length && committedLimit ? { values: committedValues, limit: committedLimit, strategy } : null;
+  }, [committed, strategy]);
+  const { shown, pending: computing } = useAnalysis(request);
+  const pending = computing || committed.raw !== raw || committed.limitText !== limitText;
+
+  const groups = shown?.analysis.groups ?? [];
+  const shownLimit = shown?.request.limit ?? 1;
+  const completeGroups = groups.filter(group => sum(group) >= shownLimit);
   const completeGroupCount = completeGroups.length;
+  const best = shown?.analysis.best;
 
   const setLimitPreset = (value: 150 | 50) => {
-    setLimitText(`${value},00`);
-    setCalculated(false);
+    const text = `${value},00`;
+    setLimitText(text);
+    setCommitted({ raw, limitText: text });
+  };
+
+  const showResults = () => {
+    setCommitted({ raw, limitText });
+    const panel = resultsRef.current;
+    if (panel && panel.getBoundingClientRect().top > window.innerHeight * 0.6) {
+      panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
   };
 
   return (
@@ -109,7 +136,7 @@ export default function Home() {
         <aside className="control-panel">
           <div className="section-label"><span>01</span> Dane wejściowe</div>
           <label htmlFor="amounts">Kwoty <small>jedna w wierszu</small></label>
-          <textarea id="amounts" value={raw} onChange={(event) => { setRaw(event.target.value); setCalculated(false); }} spellCheck={false} />
+          <textarea id="amounts" value={raw} onChange={(event) => setRaw(event.target.value)} spellCheck={false} />
           <div className="input-meta">
             <span>{plural(values.length, "pozycja", "pozycje", "pozycji")}</span>
             <span>{formatMoney(total)} łącznie</span>
@@ -124,7 +151,7 @@ export default function Home() {
           <div className="field-row">
             <div className="limit-field">
               <label htmlFor="package-limit">Limit paczki</label>
-              <div className="money-input"><input id="package-limit" value={limitText} onChange={e => { setLimitText(e.target.value); setCalculated(false); }} inputMode="decimal" aria-invalid={!limit} /><span>PLN</span></div>
+              <div className="money-input"><input id="package-limit" value={limitText} onChange={e => setLimitText(e.target.value)} inputMode="decimal" aria-invalid={!limit} /><span>PLN</span></div>
               {!limit && <p className="warning">Wpisz limit, np. 150 albo 49,99.</p>}
               <div className="limit-presets" aria-label="Szybki wybór limitu">
                 {[150, 50].map(value => (
@@ -152,56 +179,59 @@ export default function Home() {
             </>
           )}
 
-          <button className="primary" onClick={() => setCalculated(true)} disabled={!values.length || !limit}>
+          <button className="primary" onClick={showResults} disabled={!values.length || !limit}>
             {activeTab === "groups" ? "Ułóż paczki" : "Znajdź dopłatę"} <span>→</span>
           </button>
-          <p className="privacy">Dane nie opuszczają tego urządzenia.</p>
+          <p className="privacy">Wynik przelicza się sam. Dane nie opuszczają tego urządzenia.</p>
         </aside>
 
-        <section className="results-panel">
+        <section className={`results-panel${pending && shown ? " stale" : ""}`} ref={resultsRef} aria-busy={pending}>
           <div className="result-heading">
             <div>
               <p className="eyebrow">WYNIK</p>
               <h2>{activeTab === "groups" ? "Gotowy podział" : "Brakująca kwota"}</h2>
             </div>
-            {activeTab === "groups" && analysis && <span className="result-count">{plural(completeGroupCount, "pełna paczka", "pełne paczki", "pełnych paczek")}</span>}
+            {pending && shown ? <span className="result-count">Liczę…</span>
+              : activeTab === "groups" && shown && <span className="result-count">{plural(completeGroupCount, "pełna paczka", "pełne paczki", "pełnych paczek")}</span>}
           </div>
 
-          {!calculated ? (
-            <div className="empty"><strong>Dane zostały zmienione</strong><span>Uruchom obliczenia, aby odświeżyć wynik.</span></div>
-          ) : !analysis || !limit ? (
-            <div className="empty"><strong>Brak danych</strong><span>Wklej kwoty i ustaw limit paczki.</span></div>
+          {!values.length ? (
+            <div className="empty"><strong>Brak kwot</strong><span>Wklej kwoty, jedną w wierszu.</span></div>
+          ) : !limit ? (
+            <div className="empty"><strong>Brak limitu</strong><span>Wpisz limit paczki, np. 150.</span></div>
+          ) : !shown || !best ? (
+            <div className="empty"><strong>Liczę…</strong><span>Układam paczki.</span></div>
           ) : activeTab === "groups" ? (
             <>
               <div className="stats">
-                <div><span>Wartość</span><strong>{formatMoney(total)}</strong></div>
+                <div><span>Wartość</span><strong>{formatMoney(sum(shown.request.values))}</strong></div>
                 <div title="Suma wszystkich kwot podzielona przez limit. Więcej paczek się nie da, ale nie zawsze da się ułożyć aż tyle.">
-                  <span>Pełne / teoret. maks.</span><strong>{completeGroupCount} / {theoretical}</strong>
+                  <span>Pełne / teoret. maks.</span><strong>{completeGroupCount} / {Math.floor(sum(shown.request.values) / shownLimit)}</strong>
                 </div>
                 <div><span>Średnio w pełnej paczce</span><strong>{completeGroupCount ? formatMoney(sum(completeGroups.flat()) / completeGroupCount) : "—"}</strong></div>
-                <div><span>Dopłata do {analysis.best.count + 1}. paczki</span><strong>{analysis.best.exact ? "" : "≤ "}+ {formatMoney(analysis.best.extra)}</strong></div>
+                <div><span>Dopłata do {best.count + 1}. paczki</span><strong>{best.exact ? "" : "≤ "}+ {formatMoney(best.extra)}</strong></div>
               </div>
-              {!analysis.best.exact && strategy === "optimal" && (
+              {!best.exact && shown.request.strategy === "optimal" && (
                 <p className="notice">Lista jest długa, więc wynik jest przybliżony — może dać się ułożyć więcej paczek. Dokładnie liczymy do {EXACT_LIMIT} pozycji poniżej limitu.</p>
               )}
-              {strategy !== "optimal" && completeGroupCount < analysis.best.count && (
-                <p className="notice">Ta strategia daje {plural(completeGroupCount, "pełną paczkę", "pełne paczki", "pełnych paczek")}, a „Najlepszy wynik” — {analysis.best.count}.</p>
+              {shown.request.strategy !== "optimal" && completeGroupCount < best.count && (
+                <p className="notice">Ta strategia daje {plural(completeGroupCount, "pełną paczkę", "pełne paczki", "pełnych paczek")}, a „Najlepszy wynik” — {best.count}.</p>
               )}
               {completeGroupCount === 0 && <p className="notice">Suma kwot nie wystarcza na żadną pełną paczkę.</p>}
-              <Results groups={groups} limit={limit} />
+              <Results groups={groups} limit={shownLimit} />
             </>
           ) : (
             <>
               <div className="extra-result">
-                <span>{analysis.best.exact ? "Minimalna dopłata" : "Wystarczy dopłata"}</span>
-                <strong>+ {formatMoney(analysis.best.extra)}</strong>
+                <span>{best.exact ? "Minimalna dopłata" : "Wystarczy dopłata"}</span>
+                <strong>+ {formatMoney(best.extra)}</strong>
                 <p>
                   Ta kwota pozwala utworzyć jeszcze jedną pełną paczkę.
-                  {!analysis.best.exact && " Lista jest długa, więc to wynik przybliżony — mniejsza dopłata też może wystarczyć."}
+                  {!best.exact && " Lista jest długa, więc to wynik przybliżony — mniejsza dopłata też może wystarczyć."}
                 </p>
-                <div><span>{plural(analysis.best.count, "paczka", "paczki", "paczek")}</span><b>→</b><span>{plural(analysis.best.count + 1, "paczka", "paczki", "paczek")}</span></div>
+                <div><span>{plural(best.count, "paczka", "paczki", "paczek")}</span><b>→</b><span>{plural(best.count + 1, "paczka", "paczki", "paczek")}</span></div>
               </div>
-              <Results groups={analysis.best.extraGroups} limit={limit} />
+              <Results groups={best.extraGroups} limit={shownLimit} />
             </>
           )}
         </section>
