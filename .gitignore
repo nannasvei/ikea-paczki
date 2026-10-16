@@ -6,3 +6,4 @@ pages-dist/
 .wrangler/
 *.log
 .env*
+*.tsbuildinfo
