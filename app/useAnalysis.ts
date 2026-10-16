@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { analyze, type Analysis, type Strategy } from "./optimizer";
+import { analyze, type Analysis, type Item, type Strategy } from "./optimizer";
 
-export type AnalysisRequest = { values: number[]; limit: number; strategy: Strategy };
+export type AnalysisRequest = { values: number[]; items: Item[]; limit: number; strategy: Strategy };
 
 type Shown = { key: string; request: AnalysisRequest; analysis: Analysis };
 

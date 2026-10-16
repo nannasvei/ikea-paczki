@@ -151,3 +151,13 @@ footer { max-width: 1224px; margin: 0 auto; border-top: 1px solid rgba(16,35,28,
 
 .results-panel > :not(.result-heading) { transition: opacity .15s; }
 .results-panel.stale > :not(.result-heading) { opacity: .45; }
+.input-meta { align-items: center; gap: 10px; }
+.input-actions { display: flex; gap: 4px; }
+.input-actions button { border: 0; background: none; padding: 2px 4px; color: var(--green); cursor: pointer; font-size: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.input-actions button:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+textarea::placeholder { color: #9aa49f; }
+.result-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.copy-button { border: 1px solid var(--line); background: white; color: var(--ink); padding: 8px 12px; border-radius: 30px; font-size: 11px; font-weight: 700; cursor: pointer; }
+.copy-button:hover { border-color: #9bb0a8; }
+.amount-pill em { font-style: normal; color: var(--ink); font-weight: 600; margin-right: 5px; }
+.amount-pill.extra { background: var(--lime); color: var(--ink); font-weight: 700; }

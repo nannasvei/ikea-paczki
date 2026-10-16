@@ -14,6 +14,8 @@ przeglądarce — dane nie opuszczają urządzenia.
 - **Minimalna dopłata** — najmniejsza kwota, którą trzeba dołożyć, żeby z tej samej
   listy wyszła jeszcze jedna pełna paczka (nigdy nie więcej niż limit).
 - Wiersze mogą zawierać nazwę i ilość, np. `LACK stolik 35,99 zł` albo `2 x 4,99`.
+- Wynik przelicza się sam (w tle, w Web Workerze), można go skopiować jako tekst,
+  a lista i ustawienia zostają w przeglądarce po odświeżeniu strony.
 
 ## Publikacja
 

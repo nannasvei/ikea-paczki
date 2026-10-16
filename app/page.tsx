@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { EXACT_LIMIT, parseAmounts, parseMoney, sum, type Group, type Strategy } from "./optimizer";
+import { EXACT_LIMIT, parseAmounts, parseMoney, sum, type Group, type Item, type Strategy } from "./optimizer";
 import { useAnalysis } from "./useAnalysis";
 
 const SAMPLE = `35,99 zł
@@ -19,6 +19,7 @@ const SAMPLE = `35,99 zł
 
 /** Po tylu ms od ostatniego naciśnięcia klawisza wynik przelicza się sam. */
 const TYPING_DELAY = 350;
+const STORAGE_KEY = "ikea-paczki";
 
 const money = new Intl.NumberFormat("pl-PL", { style: "currency", currency: "PLN" });
 const formatMoney = (cents: number) => money.format(cents / 100);
@@ -28,8 +29,52 @@ const plural = (count: number, one: string, few: string, many: string) => {
   return `${count} ${form === "one" ? one : form === "few" ? few : many}`;
 };
 
-function PackageCard({ group, index, limit }: { group: Group; index: number; limit: number }) {
-  const total = sum(group);
+type Entry = { value: number; name: string; line?: number; extra?: boolean };
+
+/** Przypisuje kwotom z paczek wiersze z listy (równe kwoty są wymienne) i oznacza dopłatę. */
+function labelGroups(groups: Group[], items: Item[], extra?: { value: number; groupIndex: number }): Entry[][] {
+  const pool = new Map<number, Item[]>();
+  for (const item of items) {
+    const same = pool.get(item.value);
+    if (same) same.push(item);
+    else pool.set(item.value, [item]);
+  }
+  return groups.map((group, groupIndex) => {
+    let extraLeft = extra?.groupIndex === groupIndex;
+    return group.map(value => {
+      if (extraLeft && value === extra!.value) {
+        extraLeft = false;
+        return { value, name: "Dopłata", extra: true };
+      }
+      const item = pool.get(value)?.shift();
+      return { value, name: item?.name ?? "", line: item?.line };
+    });
+  });
+}
+
+function describe(groups: Entry[][], limit: number): string {
+  return groups.map((group, index) => {
+    const total = sum(group.map(entry => entry.value));
+    const head = `Paczka ${index + 1} — ${formatMoney(total)}${total < limit ? " (niepełna)" : ""}`;
+    return [head, ...group.map(entry => `  ${entry.name ? `${entry.name} — ` : ""}${formatMoney(entry.value)}`)].join("\n");
+  }).join("\n\n");
+}
+
+async function copyToClipboard(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const field = document.createElement("textarea");
+    field.value = text;
+    document.body.append(field);
+    field.select();
+    document.execCommand("copy");
+    field.remove();
+  }
+}
+
+function PackageCard({ group, index, limit }: { group: Entry[]; index: number; limit: number }) {
+  const total = sum(group.map(entry => entry.value));
   const incomplete = total < limit;
   return (
     <article className={`package-card${incomplete ? " incomplete" : ""}`}>
@@ -38,17 +83,24 @@ function PackageCard({ group, index, limit }: { group: Group; index: number; lim
         <strong>{formatMoney(total)}</strong>
       </div>
       <div className="amount-pills">
-        {group.map((value, itemIndex) => (
-          <span className="amount-pill" key={`${value}-${itemIndex}`}>{formatMoney(value)}</span>
+        {group.map((entry, itemIndex) => (
+          <span
+            className={`amount-pill${entry.extra ? " extra" : ""}`}
+            key={`${entry.value}-${itemIndex}`}
+            title={entry.line ? `Wiersz ${entry.line}` : undefined}
+          >
+            {entry.name && <em>{entry.name}</em>}
+            {formatMoney(entry.value)}
+          </span>
         ))}
       </div>
       <div className="meter"><span style={{ width: `${Math.min(100, (total / limit) * 100)}%` }} /></div>
-      <small>{total >= limit ? `${formatMoney(total - limit)} ponad limit` : `${formatMoney(limit - total)} brakuje, aby paczka była pełna`}</small>
+      <small>{total === limit ? "Równo limit" : total > limit ? `${formatMoney(total - limit)} ponad limit` : `${formatMoney(limit - total)} brakuje, aby paczka była pełna`}</small>
     </article>
   );
 }
 
-function Results({ groups, limit }: { groups: Group[]; limit: number }) {
+function Results({ groups, limit }: { groups: Entry[][]; limit: number }) {
   return (
     <div className="package-grid">
       {groups.map((group, index) => <PackageCard key={index} group={group} index={index} limit={limit} />)}
@@ -64,6 +116,34 @@ export default function Home() {
   // Wpisywany tekst trafia do obliczeń z opóźnieniem, przycisk i skróty — od razu.
   const [committed, setCommitted] = useState({ raw, limitText });
   const resultsRef = useRef<HTMLElement>(null);
+  const [restored, setRestored] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  // Lista i ustawienia zostają w tej przeglądarce po odświeżeniu strony.
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null");
+      if (saved && typeof saved.raw === "string" && typeof saved.limitText === "string") {
+        setRaw(saved.raw);
+        setLimitText(saved.limitText);
+        setCommitted({ raw: saved.raw, limitText: saved.limitText });
+        if (["optimal", "tight", "fast"].includes(saved.strategy)) setStrategy(saved.strategy);
+        if (saved.activeTab === "groups" || saved.activeTab === "extra") setActiveTab(saved.activeTab);
+      }
+    } catch {
+      // brak dostępu do localStorage — zostaje przykład
+    }
+    setRestored(true);
+  }, []);
+
+  useEffect(() => {
+    if (!restored) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ raw, limitText, strategy, activeTab }));
+    } catch {
+      // zapis jest tylko wygodą
+    }
+  }, [restored, raw, limitText, strategy, activeTab]);
 
   useEffect(() => {
     const timer = setTimeout(() => setCommitted({ raw, limitText }), TYPING_DELAY);
@@ -77,9 +157,9 @@ export default function Home() {
   const theoretical = limit ? Math.floor(total / limit) : 0;
 
   const request = useMemo(() => {
-    const committedValues = parseAmounts(committed.raw).items.map(item => item.value);
+    const items = parseAmounts(committed.raw).items;
     const committedLimit = parseMoney(committed.limitText);
-    return committedValues.length && committedLimit ? { values: committedValues, limit: committedLimit, strategy } : null;
+    return items.length && committedLimit ? { values: items.map(item => item.value), items, limit: committedLimit, strategy } : null;
   }, [committed, strategy]);
   const { shown, pending: computing } = useAnalysis(request);
   const pending = computing || committed.raw !== raw || committed.limitText !== limitText;
@@ -89,6 +169,21 @@ export default function Home() {
   const completeGroups = groups.filter(group => sum(group) >= shownLimit);
   const completeGroupCount = completeGroups.length;
   const best = shown?.analysis.best;
+  const labeled = useMemo(() => {
+    if (!shown) return [];
+    const { analysis, request: { items } } = shown;
+    return activeTab === "groups"
+      ? labelGroups(analysis.groups, items)
+      : labelGroups(analysis.best.extraGroups, items, { value: analysis.best.extra, groupIndex: analysis.best.extraGroupIndex });
+  }, [shown, activeTab]);
+
+  const copyResult = async () => {
+    if (!shown || !best) return;
+    const intro = activeTab === "extra" ? `Dopłata: + ${formatMoney(best.extra)}\n\n` : "";
+    await copyToClipboard(intro + describe(labeled, shownLimit));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
 
   const setLimitPreset = (value: 150 | 50) => {
     const text = `${value},00`;
@@ -121,7 +216,7 @@ export default function Home() {
           <p className="hero-copy">Wklej kwoty, ustaw próg i od razu zobacz najlepszy podział. Wszystko liczy się w Twojej przeglądarce.</p>
         </div>
         <div className="hero-badge">
-          <span>Aktualny potencjał</span>
+          <span>Teoretyczne maksimum</span>
           <strong>{theoretical}</strong>
           <small>paczek z całej sumy</small>
         </div>
@@ -136,10 +231,19 @@ export default function Home() {
         <aside className="control-panel">
           <div className="section-label"><span>01</span> Dane wejściowe</div>
           <label htmlFor="amounts">Kwoty <small>jedna w wierszu</small></label>
-          <textarea id="amounts" value={raw} onChange={(event) => setRaw(event.target.value)} spellCheck={false} />
+          <textarea
+            id="amounts"
+            value={raw}
+            onChange={(event) => setRaw(event.target.value)}
+            spellCheck={false}
+            placeholder={"35,99 zł\nLACK stolik 49,99 zł\n2 x 4,99"}
+          />
           <div className="input-meta">
-            <span>{plural(values.length, "pozycja", "pozycje", "pozycji")}</span>
-            <span>{formatMoney(total)} łącznie</span>
+            <span>{plural(values.length, "pozycja", "pozycje", "pozycji")} · {formatMoney(total)} łącznie</span>
+            <span className="input-actions">
+              <button type="button" onClick={() => setRaw(SAMPLE)}>Przykład</button>
+              <button type="button" onClick={() => setRaw("")} disabled={!raw}>Wyczyść</button>
+            </span>
           </div>
           {parsed.invalidLines.length > 0 && (
             <p className="warning">
@@ -191,8 +295,11 @@ export default function Home() {
               <p className="eyebrow">WYNIK</p>
               <h2>{activeTab === "groups" ? "Gotowy podział" : "Brakująca kwota"}</h2>
             </div>
-            {pending && shown ? <span className="result-count">Liczę…</span>
-              : activeTab === "groups" && shown && <span className="result-count">{plural(completeGroupCount, "pełna paczka", "pełne paczki", "pełnych paczek")}</span>}
+            <div className="result-actions">
+              {pending && shown ? <span className="result-count">Liczę…</span>
+                : activeTab === "groups" && shown && <span className="result-count">{plural(completeGroupCount, "pełna paczka", "pełne paczki", "pełnych paczek")}</span>}
+              {shown && !pending && <button type="button" className="copy-button" onClick={copyResult}>{copied ? "Skopiowano ✓" : "Kopiuj podział"}</button>}
+            </div>
           </div>
 
           {!values.length ? (
@@ -218,7 +325,7 @@ export default function Home() {
                 <p className="notice">Ta strategia daje {plural(completeGroupCount, "pełną paczkę", "pełne paczki", "pełnych paczek")}, a „Najlepszy wynik” — {best.count}.</p>
               )}
               {completeGroupCount === 0 && <p className="notice">Suma kwot nie wystarcza na żadną pełną paczkę.</p>}
-              <Results groups={groups} limit={shownLimit} />
+              <Results groups={labeled} limit={shownLimit} />
             </>
           ) : (
             <>
@@ -226,12 +333,12 @@ export default function Home() {
                 <span>{best.exact ? "Minimalna dopłata" : "Wystarczy dopłata"}</span>
                 <strong>+ {formatMoney(best.extra)}</strong>
                 <p>
-                  Ta kwota pozwala utworzyć jeszcze jedną pełną paczkę.
+                  Ta kwota pozwala utworzyć jeszcze jedną pełną paczkę — poniżej jest oznaczona w podziale.
                   {!best.exact && " Lista jest długa, więc to wynik przybliżony — mniejsza dopłata też może wystarczyć."}
                 </p>
                 <div><span>{plural(best.count, "paczka", "paczki", "paczek")}</span><b>→</b><span>{plural(best.count + 1, "paczka", "paczki", "paczek")}</span></div>
               </div>
-              <Results groups={best.extraGroups} limit={shownLimit} />
+              <Results groups={labeled} limit={shownLimit} />
             </>
           )}
         </section>
