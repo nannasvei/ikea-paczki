@@ -30,13 +30,19 @@ jobs:
       - name: Zainstaluj zależności
         run: npm ci
 
-      - name: Zbuduj wersję publiczną
-        run: npm run build:pages
+      - name: Sprawdź algorytm
+        run: npm test
 
       - name: Przygotuj GitHub Pages
+        id: pages
         uses: actions/configure-pages@v5
         with:
           enablement: true
+
+      - name: Zbuduj wersję publiczną
+        run: npm run build:pages
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
 
       - name: Przekaż gotową stronę
         uses: actions/upload-pages-artifact@v3

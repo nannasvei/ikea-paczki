@@ -19,13 +19,13 @@ export async function generateMetadata(): Promise<Metadata> {
       description,
       type: "website",
       locale: "pl_PL",
-      images: [{ url: `${origin}/og.png`, width: 1536, height: 1024, alt: "Paczki 50" }]
+      images: [{ url: `${origin}/og.jpg`, width: 1200, height: 800, alt: "Paczki 50" }]
     },
     twitter: {
       card: "summary_large_image",
       title,
       description,
-      images: [`${origin}/og.png`]
+      images: [`${origin}/og.jpg`]
     }
   };
 }
