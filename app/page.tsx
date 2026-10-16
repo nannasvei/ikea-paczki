@@ -177,6 +177,10 @@ export default function Home() {
       : labelGroups(analysis.best.extraGroups, items, { value: analysis.best.extra, groupIndex: analysis.best.extraGroupIndex });
   }, [shown, activeTab]);
 
+  const status = pending || !shown || !best ? ""
+    : activeTab === "groups" ? `Wynik: ${plural(completeGroupCount, "pełna paczka", "pełne paczki", "pełnych paczek")}.`
+    : `Minimalna dopłata: ${formatMoney(best.extra)}.`;
+
   const copyResult = async () => {
     if (!shown || !best) return;
     const intro = activeTab === "extra" ? `Dopłata: + ${formatMoney(best.extra)}\n\n` : "";
@@ -222,9 +226,9 @@ export default function Home() {
         </div>
       </section>
 
-      <nav className="tabs" aria-label="Widok kalkulatora">
-        <button className={activeTab === "groups" ? "active" : ""} onClick={() => setActiveTab("groups")}>Podział na paczki</button>
-        <button className={activeTab === "extra" ? "active" : ""} onClick={() => setActiveTab("extra")}>Minimalna dopłata</button>
+      <nav className="tabs" aria-label="Widok kalkulatora" role="tablist">
+        <button role="tab" aria-selected={activeTab === "groups"} aria-controls="results" className={activeTab === "groups" ? "active" : ""} onClick={() => setActiveTab("groups")}>Podział na paczki</button>
+        <button role="tab" aria-selected={activeTab === "extra"} aria-controls="results" className={activeTab === "extra" ? "active" : ""} onClick={() => setActiveTab("extra")}>Minimalna dopłata</button>
       </nav>
 
       <section className="workspace">
@@ -236,6 +240,7 @@ export default function Home() {
             value={raw}
             onChange={(event) => setRaw(event.target.value)}
             spellCheck={false}
+            aria-describedby={parsed.invalidLines.length ? "amounts-warning" : undefined}
             placeholder={"35,99 zł\nLACK stolik 49,99 zł\n2 x 4,99"}
           />
           <div className="input-meta">
@@ -246,7 +251,7 @@ export default function Home() {
             </span>
           </div>
           {parsed.invalidLines.length > 0 && (
-            <p className="warning">
+            <p className="warning" id="amounts-warning">
               Pominięto {parsed.invalidLines.length === 1 ? "wiersz" : "wiersze"} {parsed.invalidLines.slice(0, 8).join(", ")}
               {parsed.invalidLines.length > 8 && ` i ${parsed.invalidLines.length - 8} innych`} — nie rozpoznano kwoty.
             </p>
@@ -255,13 +260,14 @@ export default function Home() {
           <div className="field-row">
             <div className="limit-field">
               <label htmlFor="package-limit">Limit paczki</label>
-              <div className="money-input"><input id="package-limit" value={limitText} onChange={e => setLimitText(e.target.value)} inputMode="decimal" aria-invalid={!limit} /><span>PLN</span></div>
-              {!limit && <p className="warning">Wpisz limit, np. 150 albo 49,99.</p>}
+              <div className="money-input"><input id="package-limit" value={limitText} onChange={e => setLimitText(e.target.value)} inputMode="decimal" aria-invalid={!limit} aria-describedby={limit ? undefined : "limit-error"} /><span>PLN</span></div>
+              {!limit && <p className="warning" id="limit-error">Wpisz limit, np. 150 albo 49,99.</p>}
               <div className="limit-presets" aria-label="Szybki wybór limitu">
                 {[150, 50].map(value => (
                   <button
                     type="button"
                     className={limit === value * 100 ? "active" : ""}
+                    aria-pressed={limit === value * 100}
                     onClick={() => setLimitPreset(value as 150 | 50)}
                     key={value}
                   >
@@ -275,10 +281,10 @@ export default function Home() {
           {activeTab === "groups" && (
             <>
               <div className="section-label second"><span>02</span> Strategia</div>
-              <div className="strategies">
-                <button className={strategy === "optimal" ? "selected" : ""} onClick={() => setStrategy("optimal")}><strong>Najlepszy wynik</strong><small>Najwięcej pełnych paczek</small></button>
-                <button className={strategy === "tight" ? "selected" : ""} onClick={() => setStrategy("tight")}><strong>Ciasne paczki</strong><small>Najmniejsze nadwyżki</small></button>
-                <button className={strategy === "fast" ? "selected" : ""} onClick={() => setStrategy("fast")}><strong>Szybki podział</strong><small>Duże kwoty + drobne</small></button>
+              <div className="strategies" role="group" aria-label="Strategia">
+                <button aria-pressed={strategy === "optimal"} className={strategy === "optimal" ? "selected" : ""} onClick={() => setStrategy("optimal")}><strong>Najlepszy wynik</strong><small>Najwięcej pełnych paczek</small></button>
+                <button aria-pressed={strategy === "tight"} className={strategy === "tight" ? "selected" : ""} onClick={() => setStrategy("tight")}><strong>Ciasne paczki</strong><small>Najmniejsze nadwyżki</small></button>
+                <button aria-pressed={strategy === "fast"} className={strategy === "fast" ? "selected" : ""} onClick={() => setStrategy("fast")}><strong>Szybki podział</strong><small>Duże kwoty + drobne</small></button>
               </div>
             </>
           )}
@@ -289,7 +295,8 @@ export default function Home() {
           <p className="privacy">Wynik przelicza się sam. Dane nie opuszczają tego urządzenia.</p>
         </aside>
 
-        <section className={`results-panel${pending && shown ? " stale" : ""}`} ref={resultsRef} aria-busy={pending}>
+        <section className={`results-panel${pending && shown ? " stale" : ""}`} ref={resultsRef} aria-busy={pending} id="results" role="tabpanel">
+          <p className="sr-only" aria-live="polite">{status}</p>
           <div className="result-heading">
             <div>
               <p className="eyebrow">WYNIK</p>
