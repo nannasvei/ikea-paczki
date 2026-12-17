@@ -4,29 +4,12 @@
 
 **Strona:** https://nannasvei.github.io/ikea-paczki/
 
-Układa listę kwot w jak największą liczbę paczek, z których każda przekracza zadany
-limit (np. 150 albo 50 zł), i pokazuje, ile trzeba dopłacić. Wszystko liczy się w
-przeglądarce — dane nie opuszczają urządzenia.
+Układa zakupy w paczki pod kupony IKEA, licząc wszystko w przeglądarce.
 
-- **Podział na paczki** — strategie: *Najlepszy wynik* (dokładnie, do 18 pozycji),
-  *Ciasne paczki* (najmniejsze nadwyżki), *Szybki podział* (dla długich list).
-- **Minimalna dopłata** — najmniejsza kwota (do podanego maksimum), którą trzeba
-  dołożyć, żeby z tej samej listy wyszła jeszcze jedna pełna paczka.
+- **Progi kuponów** (50–250 zł, kilka naraz) — podział tak, żeby suma progów użytych kuponów była jak największa; przy paczce widać, ile brakuje do wyższego progu.
+- **Kupony z imbusów** (10 / 20 / 50 / 100 zł) — przedmioty oznaczone „Imbus” łączą się w paczki pod największe kupony, jeden kupon na transakcję.
+- **Arkusz Google** — link wklejony na stronie zostaje tylko w przeglądarce; oferty pobierają się prosto z arkusza (musi być udostępniony „każdy, kto ma link”), ostatnie dane są pamiętane.
 
-## Publikacja
+## Skąd się bierze
 
-Każde wysłanie zmian na `main` buduje i publikuje stronę automatycznie
-(`.github/workflows/pages.yml` → `npm run build:pages`). Ścieżki w zbudowanej stronie
-są względne (`base: "./"` w `vite.pages.config.ts`), więc działa pod każdą nazwą repo.
-
-## Lokalnie
-
-Wymaga Node.js (`winget install -e --id OpenJS.NodeJS`).
-
-```
-npm install
-npm run dev            podgląd z przeładowaniem
-npm run build:pages    wersja do publikacji → pages-dist/
-```
-
-`app.py` to pierwsza wersja kalkulatora w Streamlit (XI 2025).
+Strona to kopia okna 📦 Paczki z prywatnego projektu. Folder `site/` jest nadpisywany skryptem publikującym — nie edytować go tutaj. Każdy push na `main` publikuje `site/` bez budowania.
