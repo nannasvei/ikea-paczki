@@ -189,6 +189,12 @@ function packagesParseCsv(text) {
   return rows;
 }
 
+const PACKAGES_IMAGE_PATTERN = /^https:\/\/www\.ikea\.com\/\S+\.(?:jpe?g|png|webp)(?:\?\S*)?$/i;
+
+function packagesSheetImage(cells) {
+  return cells.map((cell) => String(cell ?? "").trim()).find((cell) => PACKAGES_IMAGE_PATTERN.test(cell)) || "";
+}
+
 function packagesRowsFromCsv(text) {
   const clean = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
   const rows = [];
@@ -207,7 +213,7 @@ function packagesRowsFromCsv(text) {
       miasto: (clean(cells[12]) || decodeURIComponent(match[1])).toLowerCase().replace(/[+\s-]+/g, " "),
       link,
       procent: clean(cells[8]),
-      zdjecie: "",
+      zdjecie: packagesSheetImage(cells),
     });
   });
   return rows;
@@ -321,7 +327,7 @@ function packagesSheetCsvUrl(link) {
     const image = element("img");
     image.loading = "lazy";
     image.alt = alt || "";
-    image.src = src;
+    image.src = /^https:\/\/www\.ikea\.com\/[^?]+$/i.test(src) ? `${src}?f=xxs` : src;
     image.addEventListener("error", () => {
       image.remove();
       box.textContent = "📦";
