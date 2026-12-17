@@ -199,18 +199,25 @@ function packagesRowsFromCsv(text) {
   const clean = (value) => String(value ?? "").replace(/\s+/g, " ").trim();
   const rows = [];
   const seen = new Set();
+  const repeats = new Map();
   packagesParseCsv(text).forEach((cells) => {
     const link = clean(cells[11]);
     const match = link.match(/buy-from-ikea\/#\/([^/\s"]+)\/(\d+)/i);
-    if (!match || seen.has(match[2])) return;
-    seen.add(match[2]);
+    if (match ? seen.has(match[2]) : !clean(cells[2]) || !/\d/.test(clean(cells[7]))) return;
+    let key = match ? match[2] : `a${clean(cells[4]).replace(/\D/g, "") || clean(cells[2])}`;
+    if (!match) {
+      const count = (repeats.get(key) || 0) + 1;
+      repeats.set(key, count);
+      key = `${key}#${count}`;
+    }
+    seen.add(key);
     rows.push({
-      offerNumber: match[2],
+      offerNumber: key,
       status: clean(cells[0]),
       nazwa: clean(cells[2]),
       opis: clean(cells[3]),
       cena: clean(cells[7]),
-      miasto: (clean(cells[12]) || decodeURIComponent(match[1])).toLowerCase().replace(/[+\s-]+/g, " "),
+      miasto: (clean(cells[12]) || (match ? decodeURIComponent(match[1]) : "bez miasta")).toLowerCase().replace(/[+\s-]+/g, " "),
       link,
       procent: clean(cells[8]),
       zdjecie: packagesSheetImage(cells),
