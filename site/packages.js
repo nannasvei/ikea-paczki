@@ -25,7 +25,7 @@ function packagesCoupon(total, limits) {
   return coupon;
 }
 
-function packagesExact(values, limits) {
+function packagesExact(values, limits, worth) {
   const count = values.length;
   const size = 1 << count;
   const sums = new Int32Array(size);
@@ -37,7 +37,8 @@ function packagesExact(values, limits) {
   for (let mask = 1; mask < size; mask++) {
     const low = mask & -mask;
     sums[mask] = sums[mask ^ low] + values[31 - Math.clz32(low)];
-    coupon[mask] = packagesCoupon(sums[mask], limits);
+    const limit = packagesCoupon(sums[mask], limits);
+    coupon[mask] = limit ? worth(limit) : 0;
   }
 
   for (let mask = 1; mask < size; mask++) {
@@ -102,7 +103,7 @@ function packagesTightestSubset(values, limit) {
   return null;
 }
 
-function packagesGreedy(values, limits) {
+function packagesGreedy(values, limits, worth) {
   const packages = [];
   let rest = values.slice();
   let score = 0;
@@ -112,32 +113,32 @@ function packagesGreedy(values, limits) {
       if (packagesSum(rest) < limit) continue;
       const found = packagesTightestSubset(rest, limit);
       if (!found) continue;
-      const ratio = limit / found.total;
+      const ratio = worth(limit) / found.total;
       if (!chosen || ratio > chosen.ratio || (ratio === chosen.ratio && limit > chosen.limit)) {
         chosen = { ...found, ratio, limit };
       }
     }
     if (!chosen) break;
-    score += chosen.limit;
+    score += worth(chosen.limit);
     packages.push(rest.filter((_, item) => chosen.picked.has(item)));
     rest = rest.filter((_, item) => !chosen.picked.has(item));
   }
   return { packages, rest, score };
 }
 
-function packagesApprox(values, limits) {
-  const tries = [limits, ...limits.map((limit) => [limit])].map((set) => packagesGreedy(values, set));
+function packagesApprox(values, limits, worth) {
+  const tries = [limits, ...limits.map((limit) => [limit])].map((set) => packagesGreedy(values, set, worth));
   return tries.reduce((best, next) => (next.score > best.score ? next : best));
 }
 
-function solvePackages(amounts, limits) {
+function solvePackages(amounts, limits, worth = (limit) => limit) {
   const sortedLimits = limits.slice().sort((a, b) => a - b);
   const top = sortedLimits[sortedLimits.length - 1];
   const sorted = amounts.slice().sort((a, b) => b - a);
   const big = sorted.filter((value) => value >= top).map((value) => [value]);
   const small = sorted.filter((value) => value < top);
   const exact = small.length <= PACKAGES_EXACT_MAX;
-  const solved = exact ? packagesExact(small, sortedLimits) : packagesApprox(small, sortedLimits);
+  const solved = exact ? packagesExact(small, sortedLimits, worth) : packagesApprox(small, sortedLimits, worth);
   const byValue = (a, b) => b - a;
   const packages = big
     .concat(solved.packages)
@@ -241,6 +242,8 @@ function packagesSheetCsvUrl(link) {
     { pln: 50, points: 100, icon: "💷", color: "#c95fc8" },
     { pln: 100, points: 200, icon: "💴", color: "#a8733f" },
   ];
+  const IMBUS_MIN_EXTRA = 100;
+  const imbusMinimum = (coupon) => coupon.pln * 100 + IMBUS_MIN_EXTRA;
   const LIMITS_KEY = "ikea_viewer_packages_limits";
   const OLD_LIMIT_KEY = "ikea_viewer_packages_limit";
   const IMBUS_KEY = "ikea_viewer_packages_imbus";
@@ -586,12 +589,12 @@ function packagesSheetCsvUrl(link) {
 
   function renderImbus(imbusItems) {
     if (!imbusItems.length) return;
-    const denominations = IMBUS.filter((coupon) => imbusActive.has(coupon.pln)).map((coupon) => coupon.pln * 100);
+    const denominations = IMBUS.filter((coupon) => imbusActive.has(coupon.pln)).map((coupon) => imbusMinimum(coupon));
     const solved = denominations.length
-      ? solvePackages(imbusItems.map((item) => item.cents), denominations)
+      ? solvePackages(imbusItems.map((item) => item.cents), denominations, (limit) => limit - IMBUS_MIN_EXTRA)
       : { packages: [], rest: imbusItems.map((item) => item.cents), restTotal: packagesSum(imbusItems.map((item) => item.cents)), exact: true };
     const label = labeler(imbusItems);
-    const used = solved.packages.map((group) => IMBUS.find((coupon) => coupon.pln * 100 === group.coupon));
+    const used = solved.packages.map((group) => IMBUS.find((coupon) => imbusMinimum(coupon) === group.coupon));
     const pln = used.reduce((sum, coupon) => sum + coupon.pln, 0);
     const points = used.reduce((sum, coupon) => sum + coupon.points, 0);
     const count = solved.packages.length;
@@ -690,7 +693,7 @@ function packagesSheetCsvUrl(link) {
   IMBUS.forEach((coupon) => {
     const imbusButton = element("button", `packages-imbus-button${imbusActive.has(coupon.pln) ? " is-active" : ""}`, `${coupon.icon} ${coupon.pln}`);
     imbusButton.type = "button";
-    imbusButton.title = `Kupon ${coupon.pln} zł za ${coupon.points} imbusów - zaznacz, jeśli masz go do wykorzystania`;
+    imbusButton.title = `Kupon ${coupon.pln} zł za ${coupon.points} imbusów, przy zakupach za min. ${imbusMinimum(coupon) / 100} zł - zaznacz, jeśli masz go do wykorzystania`;
     imbusButton.style.setProperty("--coupon", coupon.color);
     imbusButton.setAttribute("aria-pressed", String(imbusActive.has(coupon.pln)));
     imbusButton.addEventListener("click", () => {
