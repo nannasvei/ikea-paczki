@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="pl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow, noarchive">
+    <title>📦 Paczki</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📦</text></svg>">
+    <link rel="stylesheet" href="./style.css?v=584c694">
+    <style>
+      body {
+        padding: 16px 8px;
+      }
+
+      .packages-page {
+        display: block;
+        position: static;
+        margin: 0 auto;
+      }
+
+      .packages-page .packages-result {
+        max-height: none;
+        overflow: visible;
+      }
+
+      .packages-page .packages-sheet-rows {
+        max-height: min(55vh, 520px);
+        overflow: auto;
+      }
+
+      .packages-table th:nth-child(2),
+      .packages-table td:nth-child(2),
+      .packages-pill-img {
+        display: none;
+      }
+
+      .packages-sheet-head {
+        flex-wrap: wrap;
+      }
+
+      .packages-sheet-link {
+        flex: 1 1 260px;
+        width: auto;
+      }
+
+      @media (max-width: 600px) {
+        .packages-table th:nth-child(4),
+        .packages-table td:nth-child(4) {
+          display: none;
+        }
+
+        .packages-table-name {
+          max-width: 110px;
+        }
+
+        .packages-table td,
+        .packages-table th {
+          padding: 3px 3px;
+        }
+
+        .packages-prefer {
+          padding: 2px 8px;
+        }
+
+        .packages-prefer-label {
+          display: none;
+        }
+
+        .packages-limits {
+          flex-wrap: wrap;
+        }
+
+        .packages-limit-buttons {
+          flex-basis: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="packagesDialog" class="settings-dialog packages-dialog packages-page">
+      <div class="settings-form">
+        <h2>📦 Paczki</h2>
+        <div class="packages-limits">
+          <span>Progi kuponów</span>
+          <div id="packagesLimits" class="packages-limit-buttons"></div>
+        </div>
+        <div class="packages-limits">
+          <span>Kupony z imbusów</span>
+          <div id="packagesImbus" class="packages-limit-buttons"></div>
+        </div>
+        <div class="packages-sheet">
+          <div class="packages-sheet-head">
+            <input id="packagesSheetLink" class="packages-sheet-link" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="Link do arkusza Google (udostępniony: każdy, kto ma link)">
+            <button id="packagesSheetButton" type="button">⬇️ Z arkusza</button>
+            <span id="packagesSheetStatus" class="packages-sheet-status"></span>
+          </div>
+          <div id="packagesCities" class="packages-cities"></div>
+          <div id="packagesSheetRows" class="packages-sheet-rows"></div>
+        </div>
+        <textarea id="packagesInput" class="packages-input" spellcheck="false" placeholder="Dodatkowe kwoty ręcznie, po jednej w wierszu&#10;24,00 zł&#10;39,00 zł"></textarea>
+        <p id="packagesSummary" class="settings-status"></p>
+        <div id="packagesResult" class="packages-result"></div>
+        <div class="settings-actions">
+          <button id="packagesClearButton" type="button">Wyczyść</button>
+        </div>
+      </div>
+    </main>
+    <script src="./packages.js?v=584c694"></script>
+  </body>
+</html>
