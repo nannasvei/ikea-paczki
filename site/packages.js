@@ -245,6 +245,8 @@ function packagesSheetCsvUrl(link) {
   const IMBUS_MIN_EXTRA = 100;
   const imbusMinimum = (coupon) => coupon.pln * 100 + IMBUS_MIN_EXTRA;
   const LIMITS_KEY = "ikea_viewer_packages_limits";
+  const REMOVED_LIMITS_KEY = "ikea_viewer_packages_removed_limits";
+  const REMOVED_IMBUS_KEY = "ikea_viewer_packages_removed_imbus";
   const OLD_LIMIT_KEY = "ikea_viewer_packages_limit";
   const IMBUS_KEY = "ikea_viewer_packages_imbus";
   const CITIES_KEY = "ikea_viewer_packages_cities";
@@ -297,9 +299,15 @@ function packagesSheetCsvUrl(link) {
   }
 
   const oldLimit = Number(readSaved(OLD_LIMIT_KEY));
+  const removedLimits = savedSet(REMOVED_LIMITS_KEY, LIMITS, []);
+  const removedImbus = savedSet(REMOVED_IMBUS_KEY, IMBUS.map((coupon) => coupon.pln), []);
+  const shownLimits = () => LIMITS.filter((value) => !removedLimits.has(value));
+  const shownImbus = () => IMBUS.filter((coupon) => !removedImbus.has(coupon.pln));
   let active = savedSet(LIMITS_KEY, LIMITS, LIMITS.includes(oldLimit) ? [oldLimit] : [150]);
-  if (!active.size) active = new Set([150]);
+  active.forEach((value) => removedLimits.has(value) && active.delete(value));
+  if (!active.size && shownLimits().length) active = new Set([shownLimits().includes(150) ? 150 : shownLimits()[0]]);
   const imbusActive = savedSet(IMBUS_KEY, IMBUS.map((coupon) => coupon.pln), IMBUS.map((coupon) => coupon.pln));
+  removedImbus.forEach((pln) => imbusActive.delete(pln));
   const savedCities = readSaved(CITIES_KEY);
   let cities = savedSet(CITIES_KEY, null, [DEFAULT_CITY]);
   const unchecked = savedSet(UNCHECKED_KEY, null, []);
@@ -635,10 +643,13 @@ function packagesSheetCsvUrl(link) {
       return;
     }
     const all = amounts.concat(imbusItems.map((item) => item.cents));
-    summary.textContent = `${all.length} poz. · razem ${zl(packagesSum(all))} · progi ${currentLimits.map((value) => value / 100).join(" / ")} zł`;
+    summary.textContent = `${all.length} poz. · razem ${zl(packagesSum(all))}${currentLimits.length ? ` · progi ${currentLimits.map((value) => value / 100).join(" / ")} zł` : ""}`;
     const low = currentLimits[0];
 
-    if (amounts.length) {
+    if (amounts.length && !currentLimits.length) {
+      result.append(element("p", "settings-status", "⚠️ Wszystkie progi kuponów usunięte - przywróć je przyciskiem ↺ w wierszu „Progi kuponów”."));
+    }
+    if (amounts.length && currentLimits.length) {
       const solved = solvePackages(amounts, currentLimits);
       const label = labeler(limitItems);
       const count = solved.packages.length;
@@ -671,41 +682,95 @@ function packagesSheetCsvUrl(link) {
     timer = window.setTimeout(render, 200);
   }
 
-  LIMITS.forEach((value) => {
-    const limitButton = element("button", active.has(value) ? "is-active" : "", String(value));
-    limitButton.type = "button";
-    limitButton.setAttribute("aria-pressed", String(active.has(value)));
-    limitButton.addEventListener("click", () => {
-      if (active.has(value)) {
-        if (active.size === 1) return;
-        active.delete(value);
-      } else {
-        active.add(value);
-      }
-      save(LIMITS_KEY, active);
-      limitButton.classList.toggle("is-active", active.has(value));
-      limitButton.setAttribute("aria-pressed", String(active.has(value)));
+  function couponSlot(mainButton, question, onRemove) {
+    const slot = element("span", "packages-coupon");
+    const remove = element("button", "packages-coupon-remove", "✕");
+    remove.type = "button";
+    remove.title = "Usuń z listy";
+    remove.addEventListener("click", () => {
+      if (!window.confirm(question)) return;
+      onRemove();
+      renderCouponRows();
       render();
     });
-    limitsBox.append(limitButton);
-  });
+    slot.append(mainButton, remove);
+    return slot;
+  }
 
-  IMBUS.forEach((coupon) => {
-    const imbusButton = element("button", `packages-imbus-button${imbusActive.has(coupon.pln) ? " is-active" : ""}`, `${coupon.icon} ${coupon.pln}`);
-    imbusButton.type = "button";
-    imbusButton.title = `Kupon ${coupon.pln} zł za ${coupon.points} imbusów, przy zakupach za min. ${imbusMinimum(coupon) / 100} zł - zaznacz, jeśli masz go do wykorzystania`;
-    imbusButton.style.setProperty("--coupon", coupon.color);
-    imbusButton.setAttribute("aria-pressed", String(imbusActive.has(coupon.pln)));
-    imbusButton.addEventListener("click", () => {
-      if (imbusActive.has(coupon.pln)) imbusActive.delete(coupon.pln);
-      else imbusActive.add(coupon.pln);
-      save(IMBUS_KEY, imbusActive);
-      imbusButton.classList.toggle("is-active", imbusActive.has(coupon.pln));
-      imbusButton.setAttribute("aria-pressed", String(imbusActive.has(coupon.pln)));
+  function restoreButton(removed, key, label) {
+    const node = element("button", "packages-coupon-restore", "↺");
+    node.type = "button";
+    node.title = `Przywróć usunięte: ${label}`;
+    node.addEventListener("click", () => {
+      removed.clear();
+      save(key, removed);
+      if (!active.size && shownLimits().length) {
+        active.add(shownLimits().includes(150) ? 150 : shownLimits()[0]);
+        save(LIMITS_KEY, active);
+      }
+      renderCouponRows();
       render();
     });
-    imbusBox.append(imbusButton);
-  });
+    return node;
+  }
+
+  function renderCouponRows() {
+    limitsBox.replaceChildren();
+    shownLimits().forEach((value) => {
+      const limitButton = element("button", active.has(value) ? "is-active" : "", String(value));
+      limitButton.type = "button";
+      limitButton.setAttribute("aria-pressed", String(active.has(value)));
+      limitButton.addEventListener("click", () => {
+        if (active.has(value)) {
+          if (active.size === 1) return;
+          active.delete(value);
+        } else {
+          active.add(value);
+        }
+        save(LIMITS_KEY, active);
+        limitButton.classList.toggle("is-active", active.has(value));
+        limitButton.setAttribute("aria-pressed", String(active.has(value)));
+        render();
+      });
+      limitsBox.append(
+        couponSlot(limitButton, `Usunąć próg ${value} zł z listy kuponów?\n\nWróci po kliknięciu ↺ na końcu wiersza.`, () => {
+          removedLimits.add(value);
+          save(REMOVED_LIMITS_KEY, removedLimits);
+          if (active.delete(value) && !active.size && shownLimits().length) active.add(shownLimits()[0]);
+          save(LIMITS_KEY, active);
+        }),
+      );
+    });
+    if (removedLimits.size) limitsBox.append(restoreButton(removedLimits, REMOVED_LIMITS_KEY, Array.from(removedLimits).sort((x, y) => x - y).join(", ") + " zł"));
+
+    imbusBox.replaceChildren();
+    shownImbus().forEach((coupon) => {
+      const imbusButton = element("button", `packages-imbus-button${imbusActive.has(coupon.pln) ? " is-active" : ""}`, `${coupon.icon} ${coupon.pln}`);
+      imbusButton.type = "button";
+      imbusButton.title = `Kupon ${coupon.pln} zł za ${coupon.points} imbusów, przy zakupach za min. ${imbusMinimum(coupon) / 100} zł - zaznacz, jeśli masz go do wykorzystania`;
+      imbusButton.style.setProperty("--coupon", coupon.color);
+      imbusButton.setAttribute("aria-pressed", String(imbusActive.has(coupon.pln)));
+      imbusButton.addEventListener("click", () => {
+        if (imbusActive.has(coupon.pln)) imbusActive.delete(coupon.pln);
+        else imbusActive.add(coupon.pln);
+        save(IMBUS_KEY, imbusActive);
+        imbusButton.classList.toggle("is-active", imbusActive.has(coupon.pln));
+        imbusButton.setAttribute("aria-pressed", String(imbusActive.has(coupon.pln)));
+        render();
+      });
+      imbusBox.append(
+        couponSlot(imbusButton, `Usunąć kupon ${coupon.icon} ${coupon.pln} zł za imbusy z listy?\n\nWróci po kliknięciu ↺ na końcu wiersza.`, () => {
+          removedImbus.add(coupon.pln);
+          save(REMOVED_IMBUS_KEY, removedImbus);
+          imbusActive.delete(coupon.pln);
+          save(IMBUS_KEY, imbusActive);
+        }),
+      );
+    });
+    if (removedImbus.size) imbusBox.append(restoreButton(removedImbus, REMOVED_IMBUS_KEY, Array.from(removedImbus).sort((x, y) => x - y).join(", ") + " zł"));
+  }
+
+  renderCouponRows();
 
   sheetButton.addEventListener("click", loadSheet);
   input.addEventListener("input", schedule);
