@@ -425,6 +425,8 @@ function packagesSheetCsvUrl(link) {
     return node;
   }
 
+  const priceNote = (before, after) => `przed kuponem ${zl(before)} → po kuponie ${zl(after)}`;
+
   function couponsLine(packages) {
     const counts = new Map();
     packages.forEach((group) => counts.set(group.coupon, (counts.get(group.coupon) || 0) + 1));
@@ -596,7 +598,7 @@ function packagesSheetCsvUrl(link) {
   }
 
   function renderImbus(imbusItems) {
-    if (!imbusItems.length) return;
+    if (!imbusItems.length) return 0;
     const denominations = IMBUS.filter((coupon) => imbusActive.has(coupon.pln)).map((coupon) => imbusMinimum(coupon));
     const solved = denominations.length
       ? solvePackages(imbusItems.map((item) => item.cents), denominations, (limit) => limit - IMBUS_MIN_EXTRA)
@@ -612,7 +614,8 @@ function packagesSheetCsvUrl(link) {
       const times = used.filter((entry) => entry === coupon).length;
       if (times) info.append(`${times}× `, imbusChip(coupon), " ");
     });
-    info.append(count ? `· razem −${pln} zł · ${points} imbusów` : denominations.length ? "za mało na najmniejszy zaznaczony kupon" : "zaznacz kupony z imbusów");
+    const imbusTotal = packagesSum(imbusItems.map((item) => item.cents));
+    info.append(count ? `· razem −${pln} zł · ${points} imbusów · ${priceNote(imbusTotal, imbusTotal - pln * 100)}` : denominations.length ? "za mało na najmniejszy zaznaczony kupon" : "zaznacz kupony z imbusów");
     result.append(info);
     if (!solved.exact) {
       result.append(element("p", "settings-status", `⚠️ Ponad ${PACKAGES_EXACT_MAX} pozycji na imbusy - wynik przybliżony.`));
@@ -621,12 +624,13 @@ function packagesSheetCsvUrl(link) {
       const coupon = used[index];
       const above = solvedLimitsAbove(group.total);
       const hint = above ? `🎟️ albo próg ${above / 100} zł: dołóż ${zl(above - group.total)}` : "";
-      result.append(card(`🔧 Imbus ${index + 1} · ${zl(group.total)}`, `płacisz ${zl(group.total - coupon.pln * 100)}`, group.items.map(label), "imbus", hint, coupon));
+      result.append(card(`🔧 Imbus ${index + 1}`, priceNote(group.total, group.total - coupon.pln * 100), group.items.map(label), "imbus", hint, coupon));
     });
     if (solved.rest.length) {
       const note = count ? "dorzuć do dowolnej paczki z imbusem - kupon się nie zmniejszy" : "bez kuponu";
       result.append(card(`Bez kuponu · ${zl(solved.restTotal)}`, note, solved.rest.map(label), "rest"));
     }
+    return pln * 100;
   }
 
   function solvedLimitsAbove(cents) {
@@ -645,6 +649,7 @@ function packagesSheetCsvUrl(link) {
     const all = amounts.concat(imbusItems.map((item) => item.cents));
     summary.textContent = `${all.length} poz. · razem ${zl(packagesSum(all))}${currentLimits.length ? ` · progi ${currentLimits.map((value) => value / 100).join(" / ")} zł` : ""}`;
     const low = currentLimits[0];
+    let saved = 0;
 
     if (amounts.length && !currentLimits.length) {
       result.append(element("p", "settings-status", "⚠️ Wszystkie progi kuponów usunięte - przywróć je przyciskiem ↺ w wierszu „Progi kuponów”."));
@@ -655,9 +660,11 @@ function packagesSheetCsvUrl(link) {
       const count = solved.packages.length;
       const couponsTotal = packagesSum(solved.packages.map((group) => group.coupon));
       const over = packagesSum(solved.packages.map((group) => group.total - group.coupon));
+      const limitTotal = packagesSum(amounts);
+      saved += couponsTotal;
       result.append(element("div", "packages-count", `📦 ${count} ${plural(count)}${count ? ` · 🎟️ ${couponsLine(solved.packages)}` : ""}`));
       if (count) {
-        result.append(element("p", "settings-status", `Progi razem ${zl(couponsTotal)} · ponad progi ${zl(over)} · bez kuponu ${zl(solved.restTotal)}`));
+        result.append(element("p", "settings-status", `Progi razem ${zl(couponsTotal)} · ponad progi ${zl(over)} · bez kuponu ${zl(solved.restTotal)} · ${priceNote(limitTotal, limitTotal - couponsTotal)}`));
       }
       const extra = element("div", "packages-extra");
       extra.append(element("span", "", "➕ dopłać "), element("strong", "", zl(low - solved.restTotal)), element("span", "", ` → kolejny kupon ${low / 100} zł`));
@@ -668,13 +675,14 @@ function packagesSheetCsvUrl(link) {
       solved.packages.forEach((group, index) => {
         const next = solved.limits.find((value) => value > group.coupon);
         const hint = next ? `⬆️ do kuponu ${next / 100} zł brakuje ${zl(next - group.total)}` : "";
-        result.append(card(`Paczka ${index + 1} · 🎟️ ${group.coupon / 100} · ${zl(group.total)}`, `+${zl(group.total - group.coupon)} ponad próg`, group.items.map(label), "", hint));
+        result.append(card(`Paczka ${index + 1} · 🎟️ ${group.coupon / 100}`, priceNote(group.total, group.total - group.coupon), group.items.map(label), "", hint));
       });
       if (solved.rest.length) {
         result.append(card(`Reszta · ${zl(solved.restTotal)}`, `do ${low / 100} brakuje ${zl(low - solved.restTotal)}`, solved.rest.map(label), "rest"));
       }
     }
-    renderImbus(imbusItems);
+    saved += renderImbus(imbusItems);
+    if (saved) summary.textContent += ` · ${priceNote(packagesSum(all), packagesSum(all) - saved)}`;
   }
 
   function schedule() {
