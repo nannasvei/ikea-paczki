@@ -225,56 +225,89 @@ function packagesCoverExact(values, mins) {
   return { groups, used: best };
 }
 
-function packagesCoverGreedy(values, coupons) {
-  let rest = values.slice();
-  const packages = [];
-  coupons
-    .slice()
-    .sort((a, b) => b.worth - a.worth || a.min - b.min)
-    .forEach((coupon) => {
-      if (!rest.length || packagesSum(rest) < coupon.min) return;
-      const found = packagesTightestSubset(rest, coupon.min);
-      if (!found) return;
-      packages.push({ items: rest.filter((_, item) => found.picked.has(item)), coupon });
-      rest = rest.filter((_, item) => !found.picked.has(item));
-    });
-  return { packages, rest };
+function packagesCoverFast(values, mins) {
+  const free = values.map((_, item) => item);
+  const putBack = (item) => {
+    let at = free.findIndex((other) => values[other] < values[item]);
+    if (at < 0) at = free.length;
+    free.splice(at, 0, item);
+  };
+  const groups = [];
+  for (const min of mins) {
+    let single = -1;
+    for (let at = free.length - 1; at >= 0; at--) {
+      if (values[free[at]] >= min) {
+        single = at;
+        break;
+      }
+    }
+    if (single >= 0) {
+      groups.push(free.splice(single, 1));
+      continue;
+    }
+    const group = [];
+    let sum = 0;
+    while (sum < min && free.length) {
+      const item = free.shift();
+      group.push(item);
+      sum += values[item];
+    }
+    if (sum < min) return null;
+    const last = group.pop();
+    sum -= values[last];
+    let swap = -1;
+    for (let at = free.length - 1; at >= 0; at--) {
+      if (sum + values[free[at]] >= min) {
+        swap = at;
+        break;
+      }
+    }
+    if (swap >= 0 && values[free[swap]] < values[last]) {
+      group.push(free.splice(swap, 1)[0]);
+      putBack(last);
+    } else {
+      group.push(last);
+    }
+    groups.push(group);
+  }
+  return groups;
 }
 
 function solveOwnedCoupons(amounts, kinds) {
   const values = amounts.slice().sort((a, b) => b - a);
   const owned = kinds.filter((kind) => kind.count > 0).map((kind) => ({ ...kind, count: Math.min(kind.count, values.length) }));
-  const finish = (packages, rest, exact) => {
+  const finish = (groups, exact) => {
     const byValue = (a, b) => b - a;
-    const ready = packages
-      .map((group) => {
-        const items = group.items.slice().sort(byValue);
-        return { items, total: packagesSum(items), coupon: group.coupon };
-      })
-      .sort((a, b) => b.coupon.worth - a.coupon.worth || b.total - a.total);
-    const left = rest.slice().sort(byValue);
-    return { packages: ready, rest: left, restTotal: packagesSum(left), exact };
+    const taken = new Set(groups.flatMap((group) => group.items));
+    const packages = groups
+      .map((group) => ({ items: group.items.map((item) => values[item]).sort(byValue), coupon: group.coupon }))
+      .map((group) => ({ ...group, total: packagesSum(group.items) }));
+    const totals = packages.slice().sort((a, b) => b.total - a.total);
+    const coupons = packages.map((group) => group.coupon).sort((a, b) => b.min - a.min || b.worth - a.worth);
+    const ready = totals.map((group, slot) => ({ items: group.items, total: group.total, coupon: coupons[slot] }));
+    const rest = values.filter((_, item) => !taken.has(item)).sort(byValue);
+    return { packages: ready, rest, restTotal: packagesSum(rest), exact };
   };
-  if (!values.length || !owned.length) return finish([], values, true);
-  const coupons = owned.flatMap((kind) => Array.from({ length: kind.count }, () => kind));
-  if (values.length > PACKAGES_EXACT_MAX) {
-    const greedy = packagesCoverGreedy(values, coupons);
-    return finish(greedy.packages, greedy.rest, false);
-  }
+  if (!values.length || !owned.length) return finish([], true);
   const combos = packagesCouponCombos(owned, packagesSum(values), values.length);
-  const budget = Math.max(1, Math.floor(50000000 / ((1 << values.length) * Math.max(1, values.length))));
-  for (let index = 0; index < combos.length && index < budget; index++) {
-    const chosen = combos[index].picked
+  const canExact = values.length <= PACKAGES_EXACT_MAX;
+  const deadline = Date.now() + 1200;
+  let proven = true;
+  for (const combo of combos) {
+    const chosen = combo.picked
       .flatMap((times, kind) => Array.from({ length: times }, () => owned[kind]))
       .sort((a, b) => b.min - a.min || b.worth - a.worth);
-    const cover = packagesCoverExact(values, chosen.map((coupon) => coupon.min));
-    if (!cover) continue;
-    const packages = cover.groups.map((group, slot) => ({ items: group.map((item) => values[item]), coupon: chosen[slot] }));
-    const rest = values.filter((_, item) => !(cover.used & (1 << item)));
-    return finish(packages, rest, true);
+    const mins = chosen.map((coupon) => coupon.min);
+    const fast = packagesCoverFast(values, mins);
+    if (fast) return finish(fast.map((items, slot) => ({ items, coupon: chosen[slot] })), proven);
+    if (!canExact || Date.now() > deadline) {
+      proven = false;
+      continue;
+    }
+    const cover = packagesCoverExact(values, mins);
+    if (cover) return finish(cover.groups.map((items, slot) => ({ items, coupon: chosen[slot] })), proven);
   }
-  const greedy = packagesCoverGreedy(values, coupons);
-  return finish(greedy.packages, greedy.rest, combos.length <= budget);
+  return finish([], proven);
 }
 
 function packagesParseCsv(text) {
@@ -765,7 +798,7 @@ function packagesSheetCsvUrl(link) {
       result.append(spare);
     }
     if (!solved.exact) {
-      result.append(element("p", "settings-status", `⚠️ Ponad ${PACKAGES_EXACT_MAX} pozycji na imbusy - wynik przybliżony.`));
+      result.append(element("p", "settings-status", "⚠️ Imbusy: wynik przybliżony (dużo pozycji albo kuponów) - może istnieć układ z większym rabatem."));
     }
     solved.packages.forEach((group, index) => {
       const coupon = used[index];
