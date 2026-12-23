@@ -243,7 +243,7 @@ function packagesCoverGreedy(values, coupons) {
 
 function solveOwnedCoupons(amounts, kinds) {
   const values = amounts.slice().sort((a, b) => b - a);
-  const owned = kinds.filter((kind) => kind.count > 0);
+  const owned = kinds.filter((kind) => kind.count > 0).map((kind) => ({ ...kind, count: Math.min(kind.count, values.length) }));
   const finish = (packages, rest, exact) => {
     const byValue = (a, b) => b - a;
     const ready = packages
@@ -363,7 +363,6 @@ function packagesSheetCsvUrl(link) {
   const LIMITS = [150, 250];
   const LIMIT_WORTH = { 150: 50, 250: 75 };
   const limitWorth = (cents) => (LIMIT_WORTH[cents / 100] || 0) * 100;
-  const IMBUS_MAX_COUNT = 20;
   const IMBUS = [
     { pln: 10, points: 20, icon: "💵", color: "#3fae5a" },
     { pln: 20, points: 40, icon: "💶", color: "#2a9fd8" },
@@ -443,7 +442,7 @@ function packagesSheetCsvUrl(link) {
       let count = 0;
       if (saved && typeof saved === "object" && !Array.isArray(saved)) count = Math.floor(Number(saved[coupon.pln]) || 0);
       else if (Array.isArray(old) && old.includes(coupon.pln)) count = 1;
-      imbusCounts.set(coupon.pln, removedImbus.has(coupon.pln) ? 0 : Math.min(IMBUS_MAX_COUNT, Math.max(0, count)));
+      imbusCounts.set(coupon.pln, removedImbus.has(coupon.pln) ? 0 : Math.max(0, count));
     });
   })();
   const saveImbusCounts = () => {
@@ -916,10 +915,9 @@ function packagesSheetCsvUrl(link) {
         value.textContent = `${coupon.icon} ${coupon.pln} · ${count}×`;
         stepper.classList.toggle("is-active", count > 0);
         minus.disabled = count <= 0;
-        plus.disabled = count >= IMBUS_MAX_COUNT;
       };
       const change = (delta) => {
-        const count = Math.min(IMBUS_MAX_COUNT, Math.max(0, (imbusCounts.get(coupon.pln) || 0) + delta));
+        const count = Math.max(0, (imbusCounts.get(coupon.pln) || 0) + delta);
         imbusCounts.set(coupon.pln, count);
         saveImbusCounts();
         paint();
