@@ -152,6 +152,131 @@ function solvePackages(amounts, limits, worth = (limit) => limit) {
   return { packages, rest, restTotal: packagesSum(rest), limits: sortedLimits, exact };
 }
 
+function packagesCouponCombos(kinds, total, count) {
+  const combos = [];
+  const walk = (index, picked, worth, need, used) => {
+    if (index === kinds.length) {
+      if (worth > 0 && need <= total && used <= count) combos.push({ picked: picked.slice(), worth, need, used });
+      return;
+    }
+    for (let times = 0; times <= kinds[index].count; times++) {
+      picked.push(times);
+      walk(index + 1, picked, worth + times * kinds[index].worth, need + times * kinds[index].min, used + times);
+      picked.pop();
+      if (need + (times + 1) * kinds[index].min > total) break;
+    }
+  };
+  walk(0, [], 0, 0, 0);
+  return combos.sort((a, b) => b.worth - a.worth || a.used - b.used || a.need - b.need);
+}
+
+function packagesCoverExact(values, mins) {
+  const count = values.length;
+  const size = 1 << count;
+  const goal = mins.length;
+  const level = new Int32Array(size).fill(-1);
+  const fill = new Int32Array(size);
+  const parent = new Int8Array(size).fill(-1);
+  const sums = new Int32Array(size);
+  level[0] = 0;
+  let best = -1;
+  for (let mask = 0; mask < size; mask++) {
+    if (mask) {
+      const low = mask & -mask;
+      sums[mask] = sums[mask ^ low] + values[31 - Math.clz32(low)];
+    }
+    if (level[mask] < 0) continue;
+    if (level[mask] === goal) {
+      if (best < 0 || sums[mask] < sums[best]) best = mask;
+      continue;
+    }
+    for (let item = 0; item < count; item++) {
+      const bit = 1 << item;
+      if (mask & bit) continue;
+      let nextLevel = level[mask];
+      let nextFill = fill[mask] + values[item];
+      if (nextFill >= mins[nextLevel]) {
+        nextLevel++;
+        nextFill = 0;
+      }
+      const next = mask | bit;
+      if (nextLevel > level[next] || (nextLevel === level[next] && nextFill > fill[next])) {
+        level[next] = nextLevel;
+        fill[next] = nextFill;
+        parent[next] = item;
+      }
+    }
+  }
+  if (best < 0) return null;
+  const order = [];
+  for (let mask = best; mask; mask ^= 1 << parent[mask]) order.unshift(parent[mask]);
+  const groups = [];
+  let current = [];
+  let sum = 0;
+  order.forEach((item) => {
+    current.push(item);
+    sum += values[item];
+    if (sum >= mins[groups.length]) {
+      groups.push(current);
+      current = [];
+      sum = 0;
+    }
+  });
+  return { groups, used: best };
+}
+
+function packagesCoverGreedy(values, coupons) {
+  let rest = values.slice();
+  const packages = [];
+  coupons
+    .slice()
+    .sort((a, b) => b.worth - a.worth || a.min - b.min)
+    .forEach((coupon) => {
+      if (!rest.length || packagesSum(rest) < coupon.min) return;
+      const found = packagesTightestSubset(rest, coupon.min);
+      if (!found) return;
+      packages.push({ items: rest.filter((_, item) => found.picked.has(item)), coupon });
+      rest = rest.filter((_, item) => !found.picked.has(item));
+    });
+  return { packages, rest };
+}
+
+function solveOwnedCoupons(amounts, kinds) {
+  const values = amounts.slice().sort((a, b) => b - a);
+  const owned = kinds.filter((kind) => kind.count > 0);
+  const finish = (packages, rest, exact) => {
+    const byValue = (a, b) => b - a;
+    const ready = packages
+      .map((group) => {
+        const items = group.items.slice().sort(byValue);
+        return { items, total: packagesSum(items), coupon: group.coupon };
+      })
+      .sort((a, b) => b.coupon.worth - a.coupon.worth || b.total - a.total);
+    const left = rest.slice().sort(byValue);
+    return { packages: ready, rest: left, restTotal: packagesSum(left), exact };
+  };
+  if (!values.length || !owned.length) return finish([], values, true);
+  const coupons = owned.flatMap((kind) => Array.from({ length: kind.count }, () => kind));
+  if (values.length > PACKAGES_EXACT_MAX) {
+    const greedy = packagesCoverGreedy(values, coupons);
+    return finish(greedy.packages, greedy.rest, false);
+  }
+  const combos = packagesCouponCombos(owned, packagesSum(values), values.length);
+  const budget = Math.max(1, Math.floor(50000000 / ((1 << values.length) * Math.max(1, values.length))));
+  for (let index = 0; index < combos.length && index < budget; index++) {
+    const chosen = combos[index].picked
+      .flatMap((times, kind) => Array.from({ length: times }, () => owned[kind]))
+      .sort((a, b) => b.min - a.min || b.worth - a.worth);
+    const cover = packagesCoverExact(values, chosen.map((coupon) => coupon.min));
+    if (!cover) continue;
+    const packages = cover.groups.map((group, slot) => ({ items: group.map((item) => values[item]), coupon: chosen[slot] }));
+    const rest = values.filter((_, item) => !(cover.used & (1 << item)));
+    return finish(packages, rest, true);
+  }
+  const greedy = packagesCoverGreedy(values, coupons);
+  return finish(greedy.packages, greedy.rest, combos.length <= budget);
+}
+
 function packagesParseCsv(text) {
   const rows = [];
   let row = [];
@@ -235,7 +360,10 @@ function packagesSheetCsvUrl(link) {
 }
 
 (() => {
-  const LIMITS = [50, 100, 150, 200, 250];
+  const LIMITS = [150, 250];
+  const LIMIT_WORTH = { 150: 50, 250: 75 };
+  const limitWorth = (cents) => (LIMIT_WORTH[cents / 100] || 0) * 100;
+  const IMBUS_MAX_COUNT = 20;
   const IMBUS = [
     { pln: 10, points: 20, icon: "💵", color: "#3fae5a" },
     { pln: 20, points: 40, icon: "💶", color: "#2a9fd8" },
@@ -249,6 +377,7 @@ function packagesSheetCsvUrl(link) {
   const REMOVED_IMBUS_KEY = "ikea_viewer_packages_removed_imbus";
   const OLD_LIMIT_KEY = "ikea_viewer_packages_limit";
   const IMBUS_KEY = "ikea_viewer_packages_imbus";
+  const IMBUS_COUNTS_KEY = "ikea_viewer_packages_imbus_counts";
   const CITIES_KEY = "ikea_viewer_packages_cities";
   const UNCHECKED_KEY = "ikea_viewer_packages_unchecked";
   const PREFER_IMBUS_KEY = "ikea_viewer_packages_prefer_imbus";
@@ -306,8 +435,22 @@ function packagesSheetCsvUrl(link) {
   let active = savedSet(LIMITS_KEY, LIMITS, LIMITS.includes(oldLimit) ? [oldLimit] : [150]);
   active.forEach((value) => removedLimits.has(value) && active.delete(value));
   if (!active.size && shownLimits().length) active = new Set([shownLimits().includes(150) ? 150 : shownLimits()[0]]);
-  const imbusActive = savedSet(IMBUS_KEY, IMBUS.map((coupon) => coupon.pln), IMBUS.map((coupon) => coupon.pln));
-  removedImbus.forEach((pln) => imbusActive.delete(pln));
+  const imbusCounts = new Map();
+  (() => {
+    const saved = readSaved(IMBUS_COUNTS_KEY);
+    const old = readSaved(IMBUS_KEY);
+    IMBUS.forEach((coupon) => {
+      let count = 0;
+      if (saved && typeof saved === "object" && !Array.isArray(saved)) count = Math.floor(Number(saved[coupon.pln]) || 0);
+      else if (Array.isArray(old) && old.includes(coupon.pln)) count = 1;
+      imbusCounts.set(coupon.pln, removedImbus.has(coupon.pln) ? 0 : Math.min(IMBUS_MAX_COUNT, Math.max(0, count)));
+    });
+  })();
+  const saveImbusCounts = () => {
+    try {
+      localStorage.setItem(IMBUS_COUNTS_KEY, JSON.stringify(Object.fromEntries(imbusCounts)));
+    } catch {}
+  };
   const savedCities = readSaved(CITIES_KEY);
   let cities = savedSet(CITIES_KEY, null, [DEFAULT_CITY]);
   const unchecked = savedSet(UNCHECKED_KEY, null, []);
@@ -430,7 +573,7 @@ function packagesSheetCsvUrl(link) {
   function couponsLine(packages) {
     const counts = new Map();
     packages.forEach((group) => counts.set(group.coupon, (counts.get(group.coupon) || 0) + 1));
-    return Array.from(counts, ([coupon, count]) => `${count}× ${coupon / 100}`).join(" + ");
+    return Array.from(counts, ([coupon, count]) => `${count}× ${coupon / 100} (−${limitWorth(coupon) / 100} zł)`).join(" + ");
   }
 
   function renderCities() {
@@ -599,12 +742,11 @@ function packagesSheetCsvUrl(link) {
 
   function renderImbus(imbusItems) {
     if (!imbusItems.length) return 0;
-    const denominations = IMBUS.filter((coupon) => imbusActive.has(coupon.pln)).map((coupon) => imbusMinimum(coupon));
-    const solved = denominations.length
-      ? solvePackages(imbusItems.map((item) => item.cents), denominations, (limit) => limit - IMBUS_MIN_EXTRA)
-      : { packages: [], rest: imbusItems.map((item) => item.cents), restTotal: packagesSum(imbusItems.map((item) => item.cents)), exact: true };
+    const kinds = shownImbus().map((coupon) => ({ min: imbusMinimum(coupon), worth: coupon.pln * 100, count: imbusCounts.get(coupon.pln) || 0, ref: coupon }));
+    const owned = kinds.some((kind) => kind.count > 0);
+    const solved = solveOwnedCoupons(imbusItems.map((item) => item.cents), kinds);
     const label = labeler(imbusItems);
-    const used = solved.packages.map((group) => IMBUS.find((coupon) => imbusMinimum(coupon) === group.coupon));
+    const used = solved.packages.map((group) => group.coupon.ref);
     const pln = used.reduce((sum, coupon) => sum + coupon.pln, 0);
     const points = used.reduce((sum, coupon) => sum + coupon.points, 0);
     const count = solved.packages.length;
@@ -615,8 +757,14 @@ function packagesSheetCsvUrl(link) {
       if (times) info.append(`${times}× `, imbusChip(coupon), " ");
     });
     const imbusTotal = packagesSum(imbusItems.map((item) => item.cents));
-    info.append(count ? `· razem −${pln} zł · ${points} imbusów · ${priceNote(imbusTotal, imbusTotal - pln * 100)}` : denominations.length ? "za mało na najmniejszy zaznaczony kupon" : "zaznacz kupony z imbusów");
+    info.append(count ? `· razem −${pln} zł · ${points} imbusów · ${priceNote(imbusTotal, imbusTotal - pln * 100)}` : owned ? "za mało na najmniejszy posiadany kupon" : "ustaw, ile masz kuponów z imbusów (− / +)");
     result.append(info);
+    const left = kinds.filter((kind) => kind.count > used.filter((entry) => entry === kind.ref).length);
+    if (count && left.length) {
+      const spare = element("p", "settings-status", "Zostaje: ");
+      left.forEach((kind) => spare.append(`${kind.count - used.filter((entry) => entry === kind.ref).length}× `, imbusChip(kind.ref), " "));
+      result.append(spare);
+    }
     if (!solved.exact) {
       result.append(element("p", "settings-status", `⚠️ Ponad ${PACKAGES_EXACT_MAX} pozycji na imbusy - wynik przybliżony.`));
     }
@@ -655,19 +803,19 @@ function packagesSheetCsvUrl(link) {
       result.append(element("p", "settings-status", "⚠️ Wszystkie progi kuponów usunięte - przywróć je przyciskiem ↺ w wierszu „Progi kuponów”."));
     }
     if (amounts.length && currentLimits.length) {
-      const solved = solvePackages(amounts, currentLimits);
+      const solved = solvePackages(amounts, currentLimits, limitWorth);
       const label = labeler(limitItems);
       const count = solved.packages.length;
-      const couponsTotal = packagesSum(solved.packages.map((group) => group.coupon));
+      const discountTotal = packagesSum(solved.packages.map((group) => limitWorth(group.coupon)));
       const over = packagesSum(solved.packages.map((group) => group.total - group.coupon));
       const limitTotal = packagesSum(amounts);
-      saved += couponsTotal;
+      saved += discountTotal;
       result.append(element("div", "packages-count", `📦 ${count} ${plural(count)}${count ? ` · 🎟️ ${couponsLine(solved.packages)}` : ""}`));
       if (count) {
-        result.append(element("p", "settings-status", `Progi razem ${zl(couponsTotal)} · ponad progi ${zl(over)} · bez kuponu ${zl(solved.restTotal)} · ${priceNote(limitTotal, limitTotal - couponsTotal)}`));
+        result.append(element("p", "settings-status", `Rabat razem −${zl(discountTotal)} · ponad progi ${zl(over)} · bez kuponu ${zl(solved.restTotal)} · ${priceNote(limitTotal, limitTotal - discountTotal)}`));
       }
       const extra = element("div", "packages-extra");
-      extra.append(element("span", "", "➕ dopłać "), element("strong", "", zl(low - solved.restTotal)), element("span", "", ` → kolejny kupon ${low / 100} zł`));
+      extra.append(element("span", "", "➕ dopłać "), element("strong", "", zl(low - solved.restTotal)), element("span", "", ` → kolejny próg ${low / 100} zł (−${limitWorth(low) / 100} zł)`));
       result.append(extra);
       if (!solved.exact) {
         result.append(element("p", "settings-status", `⚠️ Ponad ${PACKAGES_EXACT_MAX} pozycji poniżej najwyższego progu - wynik przybliżony, może istnieć lepszy układ.`));
@@ -675,7 +823,7 @@ function packagesSheetCsvUrl(link) {
       solved.packages.forEach((group, index) => {
         const next = solved.limits.find((value) => value > group.coupon);
         const hint = next ? `⬆️ do kuponu ${next / 100} zł brakuje ${zl(next - group.total)}` : "";
-        result.append(card(`Paczka ${index + 1} · 🎟️ ${group.coupon / 100}`, priceNote(group.total, group.total - group.coupon), group.items.map(label), "", hint));
+        result.append(card(`Paczka ${index + 1} · 🎟️ ${group.coupon / 100} (−${limitWorth(group.coupon) / 100} zł)`, priceNote(group.total, group.total - limitWorth(group.coupon)), group.items.map(label), "", hint));
       });
       if (solved.rest.length) {
         result.append(card(`Reszta · ${zl(solved.restTotal)}`, `do ${low / 100} brakuje ${zl(low - solved.restTotal)}`, solved.rest.map(label), "rest"));
@@ -753,25 +901,40 @@ function packagesSheetCsvUrl(link) {
 
     imbusBox.replaceChildren();
     shownImbus().forEach((coupon) => {
-      const imbusButton = element("button", `packages-imbus-button${imbusActive.has(coupon.pln) ? " is-active" : ""}`, `${coupon.icon} ${coupon.pln}`);
-      imbusButton.type = "button";
-      imbusButton.title = `Kupon ${coupon.pln} zł za ${coupon.points} imbusów, przy zakupach za min. ${imbusMinimum(coupon) / 100} zł - zaznacz, jeśli masz go do wykorzystania`;
-      imbusButton.style.setProperty("--coupon", coupon.color);
-      imbusButton.setAttribute("aria-pressed", String(imbusActive.has(coupon.pln)));
-      imbusButton.addEventListener("click", () => {
-        if (imbusActive.has(coupon.pln)) imbusActive.delete(coupon.pln);
-        else imbusActive.add(coupon.pln);
-        save(IMBUS_KEY, imbusActive);
-        imbusButton.classList.toggle("is-active", imbusActive.has(coupon.pln));
-        imbusButton.setAttribute("aria-pressed", String(imbusActive.has(coupon.pln)));
+      const stepper = element("span", "packages-imbus-stepper");
+      stepper.style.setProperty("--coupon", coupon.color);
+      stepper.title = `Kupon ${coupon.pln} zł za ${coupon.points} imbusów, przy zakupach za min. ${imbusMinimum(coupon) / 100} zł - ustaw, ile takich kuponów masz`;
+      const minus = element("button", "packages-imbus-step", "−");
+      const plus = element("button", "packages-imbus-step", "+");
+      const value = element("span", "packages-imbus-value");
+      minus.type = "button";
+      plus.type = "button";
+      minus.setAttribute("aria-label", `Mniej kuponów ${coupon.pln} zł`);
+      plus.setAttribute("aria-label", `Więcej kuponów ${coupon.pln} zł`);
+      const paint = () => {
+        const count = imbusCounts.get(coupon.pln) || 0;
+        value.textContent = `${coupon.icon} ${coupon.pln} · ${count}×`;
+        stepper.classList.toggle("is-active", count > 0);
+        minus.disabled = count <= 0;
+        plus.disabled = count >= IMBUS_MAX_COUNT;
+      };
+      const change = (delta) => {
+        const count = Math.min(IMBUS_MAX_COUNT, Math.max(0, (imbusCounts.get(coupon.pln) || 0) + delta));
+        imbusCounts.set(coupon.pln, count);
+        saveImbusCounts();
+        paint();
         render();
-      });
+      };
+      minus.addEventListener("click", () => change(-1));
+      plus.addEventListener("click", () => change(1));
+      stepper.append(minus, value, plus);
+      paint();
       imbusBox.append(
-        couponSlot(imbusButton, `Usunąć kupon ${coupon.icon} ${coupon.pln} zł za imbusy z listy?\n\nWróci po kliknięciu ↺ na końcu wiersza.`, () => {
+        couponSlot(stepper, `Usunąć kupon ${coupon.icon} ${coupon.pln} zł za imbusy z listy?\n\nWróci po kliknięciu ↺ na końcu wiersza.`, () => {
           removedImbus.add(coupon.pln);
           save(REMOVED_IMBUS_KEY, removedImbus);
-          imbusActive.delete(coupon.pln);
-          save(IMBUS_KEY, imbusActive);
+          imbusCounts.set(coupon.pln, 0);
+          saveImbusCounts();
         }),
       );
     });

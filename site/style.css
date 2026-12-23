@@ -1519,3 +1519,50 @@ a.terms-item:hover {
     opacity: 0.45;
   }
 }
+
+.packages-imbus-stepper {
+  display: flex;
+  flex: 1;
+  align-items: stretch;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--coupon) 55%, transparent);
+  border-radius: 8px;
+  color: var(--coupon);
+}
+
+.packages-imbus-stepper.is-active {
+  border-color: var(--coupon);
+  background: var(--coupon);
+  color: #fff;
+}
+
+.packages-limit-buttons .packages-imbus-step {
+  flex: none;
+  width: 26px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: 700;
+}
+
+.packages-limit-buttons .packages-imbus-step:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.packages-limit-buttons .packages-imbus-step:disabled {
+  opacity: 0.35;
+}
+
+.packages-imbus-value {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
